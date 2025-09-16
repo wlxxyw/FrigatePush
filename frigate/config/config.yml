@@ -1,0 +1,82 @@
+# 参照https://docs.frigate-cn.video/configuration/reference 配置
+mqtt:
+  enabled: true # 启用mqtt
+  host: mqtt # mqtt容器的容器名
+  user: "" # 无用户名密码
+  password: ""
+  port: 1883
+  topic_prefix: frigate
+
+detectors: 
+  rknn:
+    type: rknn ###重点配置 使用rknn npu进行检测
+
+ffmpeg:
+  hwaccel_args: preset-rkmpp ###重点配置 使用rkmpp硬解
+
+model: # 检测模型
+  path: deci-fp16-yolonas_s # 下载地址 https://github.com/MarcA711/rknn-models/releases/download/v2.3.2-2/deci-fp16-yolonas_s-rk3566-v2.3.2-2.rknn 存放到 config/model_cache/rknn_cache
+  model_type: yolonas
+  width: 320
+  height: 320
+  input_pixel_format: bgr
+  input_tensor: nhwc
+  labelmap_path: /labelmap/coco-80.txt
+
+tls:
+  enabled: false # 使用nginx转发 必须给关了
+
+go2rtc:
+  streams:
+    # 设置一个复用的流 参照 https://docs.frigate-cn.video/guides/configuring_go2rtc 配置
+    default_camera_stream: rtsp://[username:pasword@]<camera_ip>:<rtsp_port>/<path>
+
+# 设置摄像头
+cameras:
+  out_door:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/default_camera_stream # default_camera_stream 为 go2rtc 中 流的名称
+          roles:
+            - detect # 检测
+            - record # 录像
+    live:
+      streams:
+        1080P: default_camera_stream # 使用该流作为实时画面
+
+# 启用截图
+snapshots:
+  enabled: true
+  bounding_box: true # 截图添加检测框
+# 启用活动检测 对象检测的前提
+motion:
+  enabled: true  
+# 启用对象检测 
+detect:
+  enabled: true
+  fps: 5 # 一秒最多检测5次
+# 对象检测设置
+objects:
+  track:
+    - person # 对象检测仅检测人
+# 启用审查
+review:
+  alerts:
+    enabled: True
+  detections:
+    enabled: True
+    labels:
+      - person
+# 启用录像      
+record:
+  enabled: true
+  retain:
+    days: 15 # 所有种类录像保留15天
+    mode: all
+  # 检测录制设置 如果摄像头检测到事件 按以下规则保留录像
+  detections:
+    retain:
+      days: 30 # 检测到移动事件的录像保留30天
+      mode: motion
+version: 0.16-0

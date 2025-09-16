@@ -1,0 +1,102 @@
+services:
+  # nginx 可以部署在其他 docker-compose 中，frigate mqtt job gotify 需要互相通信 需要部署在一起
+  nginx:
+    image: nginx
+    container_name: nginx
+    restart: unless-stopped
+    network_mode: "host" # 80 443 nginx使用host网络模式，转发其他服务时使用 127.0.0.1:<docker_proxy_port>
+    #ports:
+    #  - "80:80" # 转发其他服务时使用 <container_name>:<service_porxy>
+    #  - "443:443"
+    volumes:
+      - "./nginx/config:/etc/nginx:ro"
+      - "./nginx/ssl:/etc/ssl:ro"
+      - "./storage/clips:/var/snapshot:ro" ## 注1  注意这里的 ./storage 最好使用软连接指向大容量存储
+    environment:
+      - TZ=Asia/Shanghai
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+  # 主要功能
+  frigate:
+    container_name: frigate
+    # 第一次启动使用特权模式，配置完毕后可修改如下
+    #privileged: true
+    security_opt:
+      - apparmor=unconfined
+      - systempaths=unconfined
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # 使用国内源 使用支持rk的版本 更多配置参照官方文档 https://docs.frigate-cn.video/frigate/installation.html#configuration
+    image: docker.cnb.cool/frigate-cn/frigate:stable-rk
+    shm_size: "256mb"
+    devices:
+      - /dev/dri
+      - /dev/dma_heap
+      - /dev/rga
+      - /dev/mpp_service
+    volumes:
+      - "/etc/localtime:/etc/localtime:ro"
+      - "/sys/:/sys/:ro"
+      - "./frigate/config:/config"
+      - "./storage:/media/frigate" # 注意这里的 ./storage 最好使用软连接指向大容量存储
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 500000000
+    ports:
+      - "127.0.0.1:8083:8971" ## 注3
+    environment:
+      FRIGATE_BASE_PATH: "/frigate" ## 注4 使用路由转发 注意这里的路径作为前缀
+      TZ: "Asia/Shanghai"
+    deploy:
+      resources:
+        limits:
+          memory: 1024m
+  # 负责传递事件        
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    container_name: mqtt
+    restart: unless-stopped
+    # ports:
+    #   - "127.0.0.1:1883:1883" # 仅容器间使用，不对外开放 
+    volumes:
+      - "./mqtt/config:/mosquitto/config"
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+  # 负责推送消息        
+  gotify:
+    image: gotify/server:2.6.3
+    container_name: gotify
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8084:80" ## 注2
+    environment:
+      - GOTIFY_DEFAULTUSER_NAME=username    # 管理员账号
+      - GOTIFY_DEFAULTUSER_PASS=password    # 管理员密码
+    volumes:
+      - "./gotify:/app/data:rw"
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+  # 自定义任务 负责将mqtt事件，推送到gotify
+  # 可以自行编写脚本 比如将事件推送到 企业微信的机器人 或者 push.plus 等等
+  job:
+    build:
+      context: ./job/build
+    container_name: job
+    restart: unless-stopped
+    volumes:
+      - ./job/init.d:/init.d
+      - ./job/job.d:/job.d
+      - "./storage/clips:/storage/clips:ro"
+    depends_on:
+      - mqtt
+    deploy:
+      resources:
+        limits:
+          memory: 256m
